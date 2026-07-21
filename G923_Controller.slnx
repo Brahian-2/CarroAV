@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="G923_Controller.vcxproj" Id="eb5e9ffe-c2a4-42db-bafa-9ac990688547" />
+</Solution>
