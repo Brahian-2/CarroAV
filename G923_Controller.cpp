@@ -118,7 +118,8 @@ int main()
 
 
 
-    const uint8_t THROTTLE_RALENTI = 35;
+    const uint8_t THROTTLE_RALENTI = 32;
+
 
 
     uint8_t throttle = 0;
@@ -132,12 +133,7 @@ int main()
     while (
         (GetAsyncKeyState(VK_ESCAPE) & 0x8000) == 0)
     {
-
-
         wheel.Update();
-
-
-
         //-------------------------------------
         // Calcular acelerador
         //-------------------------------------
@@ -174,8 +170,9 @@ int main()
 
         if (wheel.GetIgnition())
         {
-            motor.Update(
-                throttle);
+            motor.SetThrottle(
+                wheel.GetThrottle()
+            );
         }
 
 
@@ -193,7 +190,7 @@ int main()
         {
 
             siguienteEnvio =
-                ahora + 10ms;
+                ahora + 1ms;
 
 
 
@@ -265,7 +262,7 @@ int main()
 
 
         std::this_thread::sleep_for(
-            1ms);
+            std::chrono::microseconds(50));
 
     }
 

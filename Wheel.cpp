@@ -169,8 +169,6 @@ bool Wheel::Update()
             joystick,
             6);
 
-
-
     // Detecta solo el momento de pulsación
 
     if (r2 && !lastR2)
@@ -179,23 +177,14 @@ bool Wheel::Update()
             !ignition;
     }
 
-
     lastR2 = r2;
-
-
-
     return true;
 }
-
-
-
 
 int Wheel::GetServo()
 {
     return servo;
 }
-
-
 
 int Wheel::GetThrottle()
 {

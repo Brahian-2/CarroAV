@@ -10,25 +10,64 @@ public:
 
     bool Init();
 
-    void Update(int throttle);
-
     void SetEnabled(bool estado);
+
+    void SetThrottle(int valor);
 
     void Close();
 
 
+
 private:
+
+    friend void AudioCallback(
+        void* userdata,
+        SDL_AudioStream* stream,
+        int additional_amount,
+        int total_amount);
+
+
+
+    // Audio principal
 
     SDL_AudioDeviceID device = 0;
 
     SDL_AudioStream* stream = nullptr;
 
 
-    float frecuencia = 120.0f;
+
+    // Motor seno
 
     float fase = 0.0f;
 
+    float frecuencia = 120.0f;
+
+    int throttle = 0;
+
+
+
+    // Estado
 
     bool activo = false;
+
+
+
+    // -------------------------
+    // Arranque WAV
+    // -------------------------
+
+    SDL_AudioStream* startStream = nullptr;
+
+
+    Uint8* startBuffer = nullptr;
+
+    Uint32 startLength = 0;
+
+
+    SDL_AudioSpec startSpec{};
+
+
+    bool arrancando = false;
+
 
 };

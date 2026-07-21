@@ -1,112 +1,28 @@
 #include "EngineSound.h"
 
 #include <cmath>
-#include <vector>
 #include <iostream>
+#include <vector>
 
+//--------------------------------
+// CALLBACK AUDIO
+//--------------------------------
 
-bool EngineSound::Init()
+void AudioCallback(
+    void* userdata,
+    SDL_AudioStream* stream,
+    int additional_amount,
+    int total_amount)
 {
 
-    SDL_AudioSpec spec{};
-
-
-    spec.freq = 48000;
-
-    spec.format = SDL_AUDIO_F32;
-
-    spec.channels = 1;
+    EngineSound* motor =
+        static_cast<EngineSound*>(userdata);
 
 
 
-    device =
-        SDL_OpenAudioDevice(
-            SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
-            &spec);
-
-
-
-    if (device == 0)
-    {
-        std::cout
-            << "Error audio SDL: "
-            << SDL_GetError()
-            << std::endl;
-
-        return false;
-    }
-
-
-
-    stream =
-        SDL_CreateAudioStream(
-            &spec,
-            &spec);
-
-
-
-    if (!stream)
-    {
-        std::cout
-            << "Error creando stream: "
-            << SDL_GetError()
-            << std::endl;
-
-        return false;
-    }
-
-
-
-    SDL_BindAudioStream(
-        device,
-        stream);
-
-
-
-    SDL_ResumeAudioDevice(
-        device);
-
-
-
-    return true;
-}
-
-
-
-void EngineSound::Update(
-    int throttle)
-{
-
-    if (!activo)
-        return;
-
-
-
-    // RPM del motor
-    // T=35 aproximadamente ralentí
-
-    float rpmObjetivo =
-        900.0f +
-        (throttle - 35) * 22.0f;
-
-
-
-    if (rpmObjetivo < 900)
-        rpmObjetivo = 900;
-
-
-
-    frecuencia +=
-        (
-            ((rpmObjetivo / 60.0f) * 4.0f)
-            -
-            frecuencia
-            )
-        * 0.25f;
-
-
-
-    const int muestras = 96;
+    int muestras =
+        additional_amount /
+        sizeof(float);
 
 
 
@@ -115,37 +31,147 @@ void EngineSound::Update(
 
 
 
+    //--------------------------------
+    // REPRODUCIR ARRANQUE
+    //--------------------------------
+
+    if (motor->arrancando)
+    {
+
+        int datos =
+            SDL_GetAudioStreamData(
+                motor->startStream,
+                buffer.data(),
+                muestras * sizeof(float));
+
+
+
+        if (datos > 0)
+        {
+
+            SDL_PutAudioStreamData(
+                stream,
+                buffer.data(),
+                datos);
+
+
+            return;
+
+        }
+        else
+        {
+
+            motor->arrancando = false;
+
+        }
+
+    }
+
+
+
+
+
+    //--------------------------------
+    // MOTOR APAGADO
+    //--------------------------------
+
+    if (!motor->activo)
+    {
+
+        SDL_PutAudioStreamData(
+            stream,
+            buffer.data(),
+            muestras * sizeof(float));
+
+
+        return;
+
+    }
+
+
+
+
+    //--------------------------------
+    // CALCULO RPM
+    //--------------------------------
+
+    int throttleSonido = motor->throttle;
+
+
+    // Ralentí del sonido
+    if (throttleSonido < 32)
+    {
+        throttleSonido = 32;
+    }
+
+
+    float rpm =
+        900.0f +
+        (throttleSonido) * 18.0f;
+
+
+
+    if (rpm < 900)
+        rpm = 900;
+
+
+    if (rpm > 6000)
+        rpm = 6000;
+
+
+
+    motor->frecuencia =
+        (rpm / 60.0f) * 4.0f;
+
+
+
+
+
+    //--------------------------------
+    // GENERAR MOTOR
+    //--------------------------------
+
     for (int i = 0;i < muestras;i++)
     {
 
+
         float onda =
             sinf(
-                fase *
+                motor->fase *
                 6.283185f);
 
 
 
         onda +=
-            0.4f *
+            0.35f *
             sinf(
-                fase *
+                motor->fase *
                 12.56637f);
 
 
 
+        onda +=
+            0.15f *
+            sinf(
+                motor->fase *
+                18.84955f);
+
+
+
         buffer[i] =
-            onda * 0.15f;
+            onda * 0.12f;
 
 
 
-        fase +=
-            frecuencia /
+        motor->fase +=
+            motor->frecuencia /
             48000.0f;
 
 
 
-        if (fase >= 1.0f)
-            fase -= 1.0f;
+        if (motor->fase >= 1.0f)
+            motor->fase -= 1.0f;
+
 
     }
 
@@ -160,9 +186,198 @@ void EngineSound::Update(
 
 
 
+
+
+
+
+//--------------------------------
+// INIT
+//--------------------------------
+
+bool EngineSound::Init()
+{
+
+    SDL_AudioSpec salida{};
+
+
+    salida.freq = 48000;
+
+    salida.format = SDL_AUDIO_F32;
+
+    salida.channels = 1;
+
+
+
+
+    device =
+        SDL_OpenAudioDevice(
+            SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
+            &salida);
+
+
+
+    if (device == 0)
+    {
+
+        std::cout
+            << "Error audio SDL: "
+            << SDL_GetError()
+            << std::endl;
+
+
+        return false;
+
+    }
+
+
+
+
+
+    stream =
+        SDL_CreateAudioStream(
+            &salida,
+            &salida);
+
+
+
+    if (!stream)
+        return false;
+
+
+
+
+    SDL_SetAudioStreamGetCallback(
+        stream,
+        AudioCallback,
+        this);
+
+
+
+    SDL_BindAudioStream(
+        device,
+        stream);
+
+
+
+
+
+    //--------------------------------
+    // CARGAR ARRANQUE WAV
+    //--------------------------------
+
+
+    if (SDL_LoadWAV(
+        "sounds/arranque.wav",
+        &startSpec,
+        &startBuffer,
+        &startLength))
+    {
+
+
+        startStream =
+            SDL_CreateAudioStream(
+                &startSpec,
+                &salida);
+
+
+
+        if (startStream)
+        {
+
+            std::cout
+                << "Arranque WAV cargado"
+                << std::endl;
+
+        }
+
+    }
+    else
+    {
+
+        std::cout
+            << "Error cargando arranque.wav: "
+            << SDL_GetError()
+            << std::endl;
+
+    }
+
+
+
+
+
+    SDL_ResumeAudioDevice(
+        device);
+
+
+
+    return true;
+
+}
+
+
+
+
+
+
+
+//--------------------------------
+// ENCENDER/APAGAR
+//--------------------------------
+
 void EngineSound::SetEnabled(
     bool estado)
 {
+
+
+    // APAGADO -> ENCENDIDO
+
+    if (estado && !activo)
+    {
+
+
+        if (startStream)
+        {
+
+
+            SDL_ClearAudioStream(
+                startStream);
+
+
+
+            SDL_PutAudioStreamData(
+                startStream,
+                startBuffer,
+                startLength);
+
+
+
+            arrancando = true;
+
+
+
+            std::cout
+                << "ARRANQUE!"
+                << std::endl;
+
+        }
+
+
+    }
+
+
+
+
+
+    // APAGAR
+
+    if (!estado)
+    {
+
+        arrancando = false;
+
+    }
+
+
 
     activo = estado;
 
@@ -170,8 +385,58 @@ void EngineSound::SetEnabled(
 
 
 
+
+
+
+void EngineSound::SetThrottle(
+    int valor)
+{
+
+    throttle = valor;
+
+}
+
+
+
+
+
+
+
+//--------------------------------
+// CERRAR
+//--------------------------------
+
 void EngineSound::Close()
 {
+
+
+    if (startBuffer)
+    {
+
+        SDL_free(
+            startBuffer);
+
+
+        startBuffer = nullptr;
+
+    }
+
+
+
+
+    if (startStream)
+    {
+
+        SDL_DestroyAudioStream(
+            startStream);
+
+
+        startStream = nullptr;
+
+    }
+
+
+
 
     if (stream)
     {
@@ -179,9 +444,12 @@ void EngineSound::Close()
         SDL_DestroyAudioStream(
             stream);
 
+
         stream = nullptr;
 
     }
+
+
 
 
 
@@ -191,8 +459,10 @@ void EngineSound::Close()
         SDL_CloseAudioDevice(
             device);
 
+
         device = 0;
 
     }
+
 
 }
