@@ -1,12 +1,10 @@
 #pragma once
 
-#define WIN32_LEAN_AND_MEAN
-
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <cstdint>
+#include <string>
 
-#pragma comment(lib, "Ws2_32.lib")
+#include <WinSock2.h>
+#include <WS2tcpip.h>
 
 
 class UdpSender
@@ -20,12 +18,8 @@ public:
 
 
     bool Open(
-        const char* ipAddress,
-        uint16_t port
-    );
-
-
-    void Close();
+        const char* ip,
+        uint16_t port);
 
 
     bool Send(
@@ -33,15 +27,24 @@ public:
         uint8_t throttle,
         uint8_t brake,
         uint8_t clutch,
-        uint8_t gear);
+        uint8_t gear,
+        uint8_t ignition);
+
+
+
+    void Close();
+
 
 
 private:
 
-    SOCKET udpSocket = INVALID_SOCKET;
+    SOCKET socketFD = INVALID_SOCKET;
 
-    sockaddr_in destination{};
 
-    bool winsockInitialized = false;
+    sockaddr_in destino{};
+
+
+    bool inicializado = false;
+
 
 };

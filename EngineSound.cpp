@@ -95,29 +95,37 @@ void AudioCallback(
     // CALCULO RPM
     //--------------------------------
 
-    int throttleSonido = motor->throttle;
-
-
-    // Ralentí del sonido
-    if (throttleSonido < 32)
-    {
-        throttleSonido = 32;
-    }
+   //--------------------------------
+// RPM REAL DEL MOTOR
+//--------------------------------
 
 
     float rpm =
-        900.0f +
-        (throttleSonido) * 18.0f;
+        (float)motor->rpmActual;
 
 
 
-    if (rpm < 900)
-        rpm = 900;
+    // límites
+
+    if (rpm < 0)
+        rpm = 0;
 
 
     if (rpm > 6000)
         rpm = 6000;
 
+
+
+    // suavizado del sonido
+
+    motor->rpmSuave +=
+        (rpm - motor->rpmSuave)
+        * 0.05f;
+
+
+
+    rpm =
+        motor->rpmSuave;
 
 
     motor->frecuencia =
@@ -316,7 +324,13 @@ bool EngineSound::Init()
 
 
 
+void EngineSound::SetRPM(int rpm)
+{
 
+    rpmActual = rpm;
+
+
+}
 
 
 

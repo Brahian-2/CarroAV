@@ -13,6 +13,7 @@ public:
     void SetEnabled(bool estado);
 
     void SetThrottle(int valor);
+    void SetRPM(int rpm);
 
     void Close();
 
@@ -44,7 +45,9 @@ private:
 
     int throttle = 0;
 
+    int rpmActual = 900;
 
+    float rpmSuave = 900;
 
     // Estado
 

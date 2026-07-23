@@ -1,111 +1,206 @@
 #include "UdpSender.h"
 
+#include <iostream>
+
+
+
+const uint8_t HEADER = 0xAA;
+
+
+
 UdpSender::UdpSender()
 {
+
 }
+
+
 
 UdpSender::~UdpSender()
 {
     Close();
 }
 
+
+
+
+
 bool UdpSender::Open(
-    const char* ipAddress,
+    const char* ip,
     uint16_t port)
 {
-    Close();
 
-    WSADATA wsaData{};
 
-    const int startupResult =
+    WSADATA wsa;
+
+
+    if (
         WSAStartup(
             MAKEWORD(2, 2),
-            &wsaData);
-
-    if (startupResult != 0)
-        return false;
-
-    winsockInitialized = true;
-
-    udpSocket = socket(
-        AF_INET,
-        SOCK_DGRAM,
-        IPPROTO_UDP);
-
-    if (udpSocket == INVALID_SOCKET)
+            &wsa)
+        != 0)
     {
-        Close();
+
         return false;
+
     }
 
-    destination = {};
 
-    destination.sin_family = AF_INET;
-    destination.sin_port = htons(port);
 
-    const int addressResult =
-        InetPtonA(
+
+    socketFD =
+        socket(
             AF_INET,
-            ipAddress,
-            &destination.sin_addr);
+            SOCK_DGRAM,
+            IPPROTO_UDP);
 
-    if (addressResult != 1)
+
+
+    if (socketFD == INVALID_SOCKET)
     {
-        Close();
+
         return false;
+
     }
+
+
+
+
+
+    destino.sin_family =
+        AF_INET;
+
+
+
+    destino.sin_port =
+        htons(port);
+
+
+
+    inet_pton(
+        AF_INET,
+        ip,
+        &destino.sin_addr);
+
+
+
+
+    inicializado = true;
+
+
 
     return true;
+
 }
 
-void UdpSender::Close()
-{
-    if (udpSocket != INVALID_SOCKET)
-    {
-        closesocket(udpSocket);
-        udpSocket = INVALID_SOCKET;
-    }
 
-    if (winsockInitialized)
-    {
-        WSACleanup();
-        winsockInitialized = false;
-    }
-}
+
+
+
+
 
 bool UdpSender::Send(
     uint8_t servo,
     uint8_t throttle,
     uint8_t brake,
     uint8_t clutch,
-    uint8_t gear)
+    uint8_t gear,
+    uint8_t ignition)
 {
-    if (udpSocket == INVALID_SOCKET)
+
+
+    if (!inicializado)
         return false;
 
-    uint8_t packet[7];
 
-    packet[0] = 0xAA;
-    packet[1] = servo;
-    packet[2] = throttle;
-    packet[3] = brake;
-    packet[4] = clutch;
-    packet[5] = gear;
-    packet[6] =
-        servo ^
-        throttle ^
-        brake ^
-        clutch ^
-        gear;
 
-    const int sentBytes =
+
+    uint8_t paquete[8];
+
+
+
+    paquete[0] = HEADER;
+
+
+    paquete[1] = servo;
+
+
+    paquete[2] = throttle;
+
+
+    paquete[3] = brake;
+
+
+    paquete[4] = clutch;
+
+
+    paquete[5] = gear;
+
+
+    paquete[6] = ignition;
+
+
+
+
+    // checksum
+
+    paquete[7] =
+        paquete[1] ^
+        paquete[2] ^
+        paquete[3] ^
+        paquete[4] ^
+        paquete[5] ^
+        paquete[6];
+
+
+
+
+
+
+    int resultado =
         sendto(
-            udpSocket,
-            reinterpret_cast<const char*>(packet),
-            static_cast<int>(sizeof(packet)),
+            socketFD,
+            (const char*)paquete,
+            8,
             0,
-            reinterpret_cast<const sockaddr*>(&destination),
-            sizeof(destination));
+            (sockaddr*)&destino,
+            sizeof(destino));
 
-    return sentBytes == sizeof(packet);
+
+
+    return resultado == 8;
+
+}
+
+
+
+
+
+
+
+void UdpSender::Close()
+{
+
+    if (socketFD != INVALID_SOCKET)
+    {
+
+        closesocket(
+            socketFD);
+
+
+        socketFD =
+            INVALID_SOCKET;
+
+    }
+
+
+
+    if (inicializado)
+    {
+
+        WSACleanup();
+
+        inicializado = false;
+
+    }
+
 }
