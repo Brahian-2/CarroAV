@@ -127,11 +127,17 @@ int main()
     bool motorCalado = false;
 
     bool pedalBloqueado = false;
-
-
+    int gearAnterior = 0;
     bool ignitionAnterior = false;
 
     float embragueAnterior = 0.0f;
+
+    bool midiendoSalida = false;
+
+auto inicioSalida =
+    Clock::now();
+
+float tiempoSalida = 0.0f;
 
     auto tiempoEmbrague =
         Clock::now();
@@ -139,6 +145,12 @@ int main()
     float rpmMotor = 1200.0f;
 
     bool mensajeApagadoMostrado = false;
+    bool embragueSalidaCorrecta = false;
+
+    bool contandoRalentí = false;
+
+    auto inicioRalentí =
+        Clock::now();
     float cargaEmbrague = 0.0f;
 
     float cargaMotor = 0.0f;
@@ -207,10 +219,32 @@ int main()
         int clutchRaw =
             wheel.GetClutch();
 
+        if (clutchRaw > 240)
+        {
 
+            embragueSalidaCorrecta = false;
+
+        }
 
         int gear =
             wheel.GetGear();
+
+        bool cambioSinEmbrague = false;
+
+
+        // Detectar entrada de marcha sin embrague
+
+        if (
+            gear != gearAnterior &&
+            gear > 0 &&
+            clutchRaw < 10
+            )
+        {
+            cambioSinEmbrague = true;
+        }
+
+        gearAnterior = gear;
+
         if (gear > 4)
         {
             gear = 0;
@@ -533,13 +567,76 @@ int main()
 
             }
 
+            //---------------------------------
+            // Confirmar ralentí estable
+            //---------------------------------
 
+            if (
+                rpmMotor >= 990.0f &&
+                rpmMotor <= 1080.0f &&
+                gear > 0
+                )
+            {
+
+                if (!contandoRalentí)
+                {
+
+                    contandoRalentí = true;
+
+                    inicioRalentí =
+                        Clock::now();
+
+                }
+
+
+                float tiempoRalentí =
+                    std::chrono::duration<float>(
+                        Clock::now() - inicioRalentí)
+                    .count();
+
+
+
+                if (tiempoRalentí >= 0.5f || (int)throttleSalida > 40)
+                {
+
+                    embragueSalidaCorrecta = true;
+
+
+                }
+
+            }
+            else
+            {
+
+                contandoRalentí = false;
+
+            }
 
         }
         
 
 
+        //---------------------------------
+// Validar salida correcta
+//---------------------------------
 
+        if (
+            (rpmMotor >= 990.0f &&
+            rpmMotor <= 1010.0f &&
+            gear > 0
+            )|| (throttleSalida > 40))
+        {
+            embragueSalidaCorrecta = true;
+        }
+
+
+
+        // Reset al pisar completamente embrague
+
+        if (clutchRaw > 240)
+        {
+            embragueSalidaCorrecta = false;
+        }
 
         //---------------------------------
         // Calado motor
@@ -552,20 +649,27 @@ int main()
         bool embragueConectado =
             embrague > 0.85f;
 
-        bool embragueArriba =
-            clutchRaw < 10;
+
+        bool motorAhogado =
+            (
+                gear > 0 &&
+                embragueConectado &&
+                rpmMotor < 800.0f
+                );
+
+
+
         bool debeApagarse =
             (
                 (
                     gear > 0 &&
                     embragueConectado &&
-                    rpmMotor < 900.0f
+                    !embragueSalidaCorrecta
                     )
                 ||
-                (
-                    gear > 0 &&
-                    embragueArriba
-                    )
+                cambioSinEmbrague
+                ||
+                motorAhogado
                 )
             &&
             !motorCalado
@@ -574,8 +678,11 @@ int main()
             &&
             !mensajeApagadoMostrado;
 
+
+
         if (debeApagarse)
         {
+
             motorCalado = true;
 
             pedalBloqueado = true;
@@ -589,9 +696,8 @@ int main()
 
 
             mensajeApagadoMostrado = true;
+
         }
-
-
         //---------------------------------
         // Sonido
         //---------------------------------
@@ -655,7 +761,15 @@ int main()
                 !motorCalado)
             {
 
-                if (pedal < RALENTI)
+                if (gear == 0)
+                {
+                    throttleSalida = 0;
+                }
+                else if (clutchRaw > 240)
+                {
+                    throttleSalida = 0;
+                }
+                else if (pedal < RALENTI)
                 {
                     throttleSalida = RALENTI;
                 }
