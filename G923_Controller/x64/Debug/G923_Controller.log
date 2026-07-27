@@ -1,2 +1,6 @@
-﻿  G923_Controller.cpp
+﻿  EngineSound.cpp
+  G923_Controller.cpp
+  Wheel.cpp
+  udpSender.cpp
+  Generando código...
   G923_Controller.vcxproj -> C:\Users\Usuario\source\repos\G923_Controller\x64\Debug\G923_Controller.exe
