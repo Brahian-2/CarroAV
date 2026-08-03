@@ -67,7 +67,7 @@ int main()
     UdpSender wifi;
 
     if (!wifi.Open(
-        "192.168.4.1",
+        "192.168.1.150",
         4210))
     {
         std::cout

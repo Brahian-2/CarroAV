@@ -9,14 +9,10 @@
 // Red Wi-Fi del carro
 //--------------------------------------------------
 
-const char* WIFI_SSID = "CARRO";
-const char* WIFI_PASSWORD = "Carro923";
+const char* WIFI_SSID = "-__CENTRO_";
+const char* WIFI_PASSWORD = "90141992";
 
 const uint16_t UDP_PORT = 4210;
-
-IPAddress localIP(192, 168, 4, 1);
-IPAddress gateway(192, 168, 4, 1);
-IPAddress subnet(255, 255, 255, 0);
 
 WiFiUDP udp;
 
@@ -105,16 +101,30 @@ bool direccionConfigurada = false;
 const unsigned long TIMEOUT_COMANDO_MS = 250;
 
 unsigned long ultimoPaqueteMs = 0;
+void conectarWiFi()
+{
+    WiFi.mode(WIFI_STA);
+    IPAddress ip(192,168,1,150);
+    IPAddress gateway(192,168,1,1);
+    IPAddress subnet(255,255,255,0);
 
-void iniciarWiFi(){
-    WiFi.mode(WIFI_AP);
-    WiFi.softAPConfig(localIP,gateway,subnet);
-    WiFi.softAP(WIFI_SSID,WIFI_PASSWORD);
+    WiFi.config(ip, gateway, subnet);
+    WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
 
-    // Desactiva el ahorro de energía para mejorar
-    // la respuesta durante el control.
-    WiFi.setSleep(false);
-    udp.begin(UDP_PORT);
+    Serial.print("Conectando al router");
+
+    while(WiFi.status() != WL_CONNECTED)
+    {
+        delay(500);
+        Serial.print(".");
+    }
+
+    Serial.println();
+    Serial.println("Conectado!");
+    Serial.print("IP ESP32: ");
+    Serial.println(
+        WiFi.localIP()
+    );
 }
 
 //--------------------------------------------------
@@ -285,7 +295,6 @@ void aplicarComando(uint8_t servo, uint8_t throttle, uint8_t brake, uint8_t clut
     const uint8_t pwmMotor = calcularPWM(throttle, brake, clutch);
 
     if (anguloX < PENDIENTE_UMBRAL && marchaActiva == 0){
-        Serial.println("si");
         detenerMotores();
     }
     else{
@@ -504,7 +513,8 @@ void setup(){
     // Se conserva solamente para depuración futura.
     // No se utiliza para controlar el carro.
     Serial.begin(115200);
-    iniciarWiFi();
+    conectarWiFi();
+    udp.begin(4210);
     iniciarAcelerometro();
     direccion.setPeriodHertz(50);
     direccion.attach(SERVO_PIN, 500, 2500);
