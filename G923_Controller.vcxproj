@@ -145,12 +145,14 @@
     </Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="AudioMixer.cpp" />
     <ClCompile Include="EngineSound.cpp" />
     <ClCompile Include="G923_Controller.cpp" />
     <ClCompile Include="udpSender.cpp" />
     <ClCompile Include="Wheel.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="AudioMixer.h" />
     <ClInclude Include="EngineSound.h" />
     <ClInclude Include="MixerCompat.h" />
     <ClInclude Include="UdpSender.h" />

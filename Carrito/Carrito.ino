@@ -1,7 +1,18 @@
+//==================================================
+// SELECCION DE SENSOR
+//==================================================
+
+// 1 = MPU6050
+// 2 = ADXL345
+
+#define TIPO_SENSOR 1
+
 #include <ESP32Servo.h>
 #include <Wire.h>
 #include <Adafruit_Sensor.h>
-#include <Adafruit_ADXL345_U.h>
+#if TIPO_SENSOR == 2
+    #include <Adafruit_ADXL345_U.h>
+#endif
 #include <WiFi.h>
 #include <WiFiUdp.h>
 
@@ -17,12 +28,19 @@ const uint16_t UDP_PORT = 4210;
 WiFiUDP udp;
 
 Servo direccion;
-Adafruit_ADXL345_Unified accel = Adafruit_ADXL345_Unified(12345);
-
 bool acelerometroDisponible = false;
+
+#if TIPO_SENSOR == 2
+    Adafruit_ADXL345_Unified accel = Adafruit_ADXL345_Unified(12345);
+#endif
+
+#if TIPO_SENSOR == 1
+    #define MPU6050_ADDR 0x68
+#endif
+
 bool asistentePendiente = true;
 float anguloX = 0.0f;
-const float PENDIENTE_UMBRAL = 30.0f;
+const float PENDIENTE_UMBRAL = 10.0f;
 const uint8_t PWM_PENDIENTE = 200;
 const unsigned long INTERVALO_ACELEROMETRO_MS = 20;
 unsigned long ultimaLecturaAcelerometroMs = 0;
@@ -32,12 +50,9 @@ unsigned long ultimaLecturaAcelerometroMs = 0;
 //--------------------------------------------------
 
 const int SERVO_PIN = 23;
-
-const int ENA = 15;
+const byte marchareversa = 6 ;
 const int IN1 = 2;
 const int IN2 = 4;
-
-const int ENB = 5;
 const int IN3 = 16;
 const int IN4 = 17;
 
@@ -55,21 +70,25 @@ const uint8_t ZONA_MUERTA_ACELERADOR = 8;
 
 // Límites de velocidad de cada marcha:
 
-const uint8_t LIMITE_MARCHA[5] =
+const uint8_t LIMITE_MARCHA[7] =
 {
     0,      // Neutro
     200,     // Primera
     220,    // Segunda
     255,    // Tercera
+    255,    // Cuarta
+    255,    // Quinta
     230     // Reversa
 };
 
-const float FACTOR_FUERZA_MARCHA[5] =
+const float FACTOR_FUERZA_MARCHA[7] =
 {
     0.0f,   // Neutro
     0.55f,   // Primera
     0.75f,  // Segunda
     1.00f,  // Tercera
+    1.00f,  // Cuarta
+    1.00f,  // Quinta
     0.85f   // Reversa
 }; 
 
@@ -103,16 +122,14 @@ const unsigned long TIMEOUT_COMANDO_MS = 250;
 unsigned long ultimoPaqueteMs = 0;
 void conectarWiFi()
 {
+    Serial.begin(115200);
     WiFi.mode(WIFI_STA);
     IPAddress ip(192,168,1,150);
     IPAddress gateway(192,168,1,1);
     IPAddress subnet(255,255,255,0);
-
     WiFi.config(ip, gateway, subnet);
     WiFi.begin(WIFI_SSID,WIFI_PASSWORD);
-
     Serial.print("Conectando al router");
-
     while(WiFi.status() != WL_CONNECTED)
     {
         delay(500);
@@ -132,31 +149,34 @@ void conectarWiFi()
 //--------------------------------------------------
 
 void detenerMotores(){
-    ledcWrite(ENA, 0);
-    ledcWrite(ENB, 0);
+    ledcWrite(IN1,0);
+    ledcWrite(IN2,0);
+    ledcWrite(IN3,0);
+    ledcWrite(IN4,0);
 }
 
-void configurarDireccion(bool reversa){
-    if (direccionConfigurada && direccionReversa == reversa)
-        return;
-    // Siempre retirar potencia antes de invertir
-    detenerMotores();
-    if (reversa){
-        digitalWrite(IN1, HIGH);
-        digitalWrite(IN2, LOW);
-
-        digitalWrite(IN3, HIGH);
-        digitalWrite(IN4, LOW);
+void configurarDireccion(bool reversa, int pwm)
+{
+    if(reversa)
+    {
+        // MOTOR 1 ATRAS
+        ledcWrite(IN1,pwm);
+        ledcWrite(IN2,0);
+        // MOTOR 2 ATRAS
+        ledcWrite(IN3,pwm);
+        ledcWrite(IN4,0);
     }
-    else{
-        digitalWrite(IN1, LOW);
-        digitalWrite(IN2, HIGH);
-
-        digitalWrite(IN3, LOW);
-        digitalWrite(IN4, HIGH);
+    else
+    {
+        // MOTOR 1 ADELANTE
+        ledcWrite(IN1,0);
+        ledcWrite(IN2,pwm);
+        // MOTOR 2 ADELANTE
+        ledcWrite(IN3,0);
+        ledcWrite(IN4,pwm);
     }
     direccionReversa = reversa;
-    direccionConfigurada = true;
+    direccionConfigurada=true;
 }
 
 //--------------------------------------------------
@@ -164,22 +184,14 @@ void configurarDireccion(bool reversa){
 //--------------------------------------------------
 
 void procesarCambioMarcha(uint8_t marchaSolicitada, bool embraguePresionado){
-    if (marchaSolicitada > 4)
+    if (marchaSolicitada > 6)
         return;
     // Sin embrague no se permite cambiar
     if (!embraguePresionado)
         return;
     if (marchaSolicitada == marchaActiva)
         return;
-
     marchaActiva = marchaSolicitada;
-
-    if (marchaActiva == 4){
-        configurarDireccion(true);
-    }
-    else if (marchaActiva >= 1 && marchaActiva <= 3){
-        configurarDireccion(false);
-    }
 }
 
 //--------------------------------------------------
@@ -225,7 +237,6 @@ uint8_t calcularPWM(uint8_t throttle,uint8_t brake,uint8_t clutch){
         pwm =map(throttle,ZONA_MUERTA_ACELERADOR,255,PWM_RALENTI + 25, limite);
     }
     // Fuerza según marcha
-
     pwm = pwm * FACTOR_FUERZA_MARCHA[marchaActiva];
 
     // Efecto embrague
@@ -238,7 +249,6 @@ uint8_t calcularPWM(uint8_t throttle,uint8_t brake,uint8_t clutch){
     }
 
     pwm = constrain(pwm, 0, limite);
-
     // Si intenta salir en una marcha alta
     // sin suficiente acelerador
 
@@ -268,9 +278,7 @@ void aplicarComando(uint8_t servo, uint8_t throttle, uint8_t brake, uint8_t clut
     //--------------------------------------------------
     // Dirección del servo
     //--------------------------------------------------
-
     servo = constrain(servo, 70, 130);
-
     if (servo != ultimoServo){
         direccion.write(servo);
         ultimoServo = servo;
@@ -298,8 +306,16 @@ void aplicarComando(uint8_t servo, uint8_t throttle, uint8_t brake, uint8_t clut
         detenerMotores();
     }
     else{
-        ledcWrite(ENA, pwmMotor);
-        ledcWrite(ENB, pwmMotor);
+        if(marchaActiva == marchareversa)
+        {
+            // REVERSA
+            configurarDireccion(true,pwmMotor);
+        }
+        else
+        {
+            // ADELANTE
+            configurarDireccion(false,pwmMotor);
+        }
     } 
 }
 
@@ -343,31 +359,72 @@ void leerComandosWiFi(){
 }
 
 void iniciarAcelerometro(){
-    Wire.begin(21, 22);
+Wire.begin(21,22);
+#if TIPO_SENSOR == 1
+
+    // MPU6050
+    Wire.beginTransmission(MPU6050_ADDR);
+    Wire.write(0x6B);
+    Wire.write(0);
+    Wire.endTransmission();
+    acelerometroDisponible = true;
+    Serial.println("MPU6050 iniciado");
+
+#elif TIPO_SENSOR == 2
+    // ADXL345
     acelerometroDisponible = accel.begin();
-    if (acelerometroDisponible){
+    if(acelerometroDisponible){
+
         accel.setRange(ADXL345_RANGE_16_G);
         accel.setDataRate(ADXL345_DATARATE_100_HZ);
+
+        Serial.println("ADXL345 iniciado");
     }
+    else{
+        Serial.println("No se encontro ADXL345");
+    }
+#endif
 }
 
 void leerInclinacionX(){
-    if (!acelerometroDisponible)
+    if(!acelerometroDisponible)
         return;
-
-    const unsigned long ahora = millis();
-
-    if (ahora - ultimaLecturaAcelerometroMs <INTERVALO_ACELEROMETRO_MS){
+    unsigned long ahora = millis();
+    if(ahora - ultimaLecturaAcelerometroMs < INTERVALO_ACELEROMETRO_MS)
         return;
-    }
-
     ultimaLecturaAcelerometroMs = ahora;
+    float x,y,z;
+
+#if TIPO_SENSOR == 1
+    //=========================
+    // MPU6050
+    //=========================
+
+    Wire.beginTransmission(MPU6050_ADDR);
+    Wire.write(0x3B);
+    Wire.endTransmission(false);
+    Wire.requestFrom(MPU6050_ADDR,6,true);
+    int16_t axRaw = (Wire.read()<<8)|Wire.read();
+    int16_t ayRaw = (Wire.read()<<8)|Wire.read();
+    int16_t azRaw = (Wire.read()<<8)|Wire.read();
+
+    x = axRaw / 16384.0;
+    y = ayRaw / 16384.0;
+    z = azRaw / 16384.0;
+    anguloX = (atan2f(y, sqrtf((x*x)+(z*z))) *180.0f / PI)*-1;
+#elif TIPO_SENSOR == 2
+
+    //=========================
+    // ADXL345
+    //=========================
+
     sensors_event_t event;
     accel.getEvent(&event);
-    const float x = event.acceleration.x;
-    const float y = event.acceleration.y;
-    const float z = event.acceleration.z;
-    anguloX = atan2f(y, sqrtf((x * x) + (z * z))) *180.0f / PI;
+    x = event.acceleration.x / 9.80665;
+    y = event.acceleration.y / 9.80665;
+    z = event.acceleration.z / 9.80665;
+    anguloX = atan2f(y, sqrtf((x*x)+(z*z))) *180.0f / PI;
+#endif 
 }
 
 //--------------------------------------------------
@@ -382,26 +439,19 @@ void aplicarPendiente(uint8_t throttle,uint8_t brake,uint8_t clutchActual){
         detenerMotores();
         return;
     }
-
     //---------------------------------
     // Vehículo libre por embrague
     //---------------------------------
-
     if(clutchActual > 240){
         if(anguloX > PENDIENTE_UMBRAL){
             // pendiente hacia atrás
-            configurarDireccion(true);
-            ledcWrite(ENA, PWM_PENDIENTE);
-            ledcWrite(ENB, PWM_PENDIENTE);
+            configurarDireccion(true,PWM_PENDIENTE);
             return;
         }
 
-
         if(anguloX < -PENDIENTE_UMBRAL){
             // pendiente hacia adelante
-            configurarDireccion(false);
-            ledcWrite(ENA, PWM_PENDIENTE);
-            ledcWrite(ENB, PWM_PENDIENTE);
+            configurarDireccion(false,PWM_PENDIENTE);
             return;
         }
         detenerMotores();
@@ -414,12 +464,17 @@ void aplicarPendiente(uint8_t throttle,uint8_t brake,uint8_t clutchActual){
 
     if(throttle > ZONA_MUERTA_ACELERADOR){
         // Avance hacia adelante
-        if(marchaActiva != 4){
-            configurarDireccion(false);
-        }
         uint8_t pwm = map(throttle, ZONA_MUERTA_ACELERADOR,255,80,220);
-        ledcWrite( ENA, pwm);
-        ledcWrite(ENB, pwm);
+        if(marchaActiva == marchareversa)
+        {
+            // REVERSA
+            configurarDireccion(true,pwm);
+        }
+        else
+        {
+            // ADELANTE
+            configurarDireccion(false,pwm);
+        }
         return;
     }
 
@@ -430,16 +485,13 @@ void aplicarPendiente(uint8_t throttle,uint8_t brake,uint8_t clutchActual){
 
     if(marchaActiva == 0){
         if(anguloX > PENDIENTE_UMBRAL) {
-            configurarDireccion(true);
-            ledcWrite(ENA, PWM_PENDIENTE);
-            ledcWrite(ENB, PWM_PENDIENTE);
+            configurarDireccion(true,PWM_PENDIENTE);
+
         }
         else if(anguloX < -PENDIENTE_UMBRAL){
-            if(marchaActiva != 4){
-                configurarDireccion(false);
+            if(marchaActiva != marchareversa){
+                configurarDireccion(false,PWM_PENDIENTE);
             }
-            ledcWrite(ENA, PWM_PENDIENTE);
-            ledcWrite(ENB, PWM_PENDIENTE);
         }
         else{
             detenerMotores();
@@ -453,9 +505,7 @@ void aplicarPendiente(uint8_t throttle,uint8_t brake,uint8_t clutchActual){
     //---------------------------------
 
     if(anguloX > PENDIENTE_UMBRAL ){
-        configurarDireccion(true);
-        ledcWrite(ENA, PWM_PENDIENTE);
-        ledcWrite(ENB, PWM_PENDIENTE);
+        configurarDireccion(true,PWM_PENDIENTE);
         return;
     }
 
@@ -464,12 +514,10 @@ void aplicarPendiente(uint8_t throttle,uint8_t brake,uint8_t clutchActual){
     //---------------------------------
 
     if(motorEncendido && throttle > ZONA_MUERTA_ACELERADOR){
-        if(marchaActiva != 4){
-            configurarDireccion(false);
-        }
         uint8_t pwm = map( throttle,ZONA_MUERTA_ACELERADOR,255,80,220);
-        ledcWrite(ENA,pwm);
-        ledcWrite(ENB,pwm);
+        if(marchaActiva != marchareversa){
+            configurarDireccion(false,pwm);
+        }   
         return;
     }
 
@@ -481,27 +529,22 @@ void aplicarPendiente(uint8_t throttle,uint8_t brake,uint8_t clutchActual){
         if(anguloX > 0){
             // Pendiente positiva:
             // marcha atrás
-            configurarDireccion(true);
+            configurarDireccion(true,PWM_PENDIENTE);
         }
         else{
             // Pendiente negativa:
             // hacia adelante
-            if(marchaActiva != 4){
-                configurarDireccion(false);
+            if(marchaActiva != marchareversa){
+                configurarDireccion(false,PWM_PENDIENTE);
             }
         }
-
-        ledcWrite(ENA, PWM_PENDIENTE);
-        ledcWrite(ENB, PWM_PENDIENTE);
         return;
     }
 
     if(anguloX < -PENDIENTE_UMBRAL){
-        if(marchaActiva != 4){
-            configurarDireccion(false);
+        if(marchaActiva != marchareversa){
+            configurarDireccion(false,PWM_PENDIENTE);
         }
-        ledcWrite(ENA, PWM_PENDIENTE);
-        ledcWrite(ENB, PWM_PENDIENTE);
         return;
     }   
 }
@@ -510,8 +553,6 @@ void aplicarPendiente(uint8_t throttle,uint8_t brake,uint8_t clutchActual){
 //--------------------------------------------------
 
 void setup(){
-    // Se conserva solamente para depuración futura.
-    // No se utiliza para controlar el carro.
     Serial.begin(115200);
     conectarWiFi();
     udp.begin(4210);
@@ -523,10 +564,12 @@ void setup(){
     pinMode(IN2, OUTPUT);
     pinMode(IN3, OUTPUT);
     pinMode(IN4, OUTPUT);
-    ledcAttach(ENA, 5000, 8);
-    ledcAttach(ENB, 5000, 8);
+    ledcAttach(IN1,5000,8);
+    ledcAttach(IN2,5000,8);
+    ledcAttach(IN3,5000,8);
+    ledcAttach(IN4,5000,8);
     detenerMotores();
-    configurarDireccion(false);
+    configurarDireccion(false,0);
     ultimoPaqueteMs = millis();
 }
 //--------------------------------------------------
@@ -535,8 +578,6 @@ void setup(){
 
 void loop(){
     leerComandosWiFi();
-    // Continúa leyendo la inclinación,
-    // pero no la imprime.
     leerInclinacionX();
     aplicarPendiente(ultimoThrottle,ultimoBrake,ultimoClutch);
     //--------------------------------------------------

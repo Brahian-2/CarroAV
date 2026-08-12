@@ -1,19 +1,558 @@
 #include "UdpSender.h"
+
 #include <iostream>
 #include <chrono>
 #include <thread>
 #include <Windows.h>
 #include <algorithm>
+
 #include <SDL3/SDL.h>
-#include "EngineSound.h"
+
 #include "Wheel.h"
+
+#include "EngineSound.h"
+#include "AudioMixer.h"
+
+
+using Clock =
+std::chrono::steady_clock;
+
+
+using namespace std::chrono_literals;
+
+
+
+//---------------------------------
+// Estado independiente de cada carro
+//---------------------------------
+
+struct Carro
+{
+
+    bool motorCalado = false;
+
+    bool pedalBloqueado = false;
+
+    bool ignitionAnterior = false;
+
+
+    bool mensajeApagadoMostrado = false;
+
+
+    bool embragueSalidaCorrecta = false;
+
+
+    bool contandoRalentí = false;
+
+
+
+    float rpmMotor = 1200.0f;
+
+
+    float cargaMotor = 0.0f;
+
+
+    float cargaEmbrague = 0.0f;
+
+
+
+    float embragueAnterior = 0.0f;
+
+
+    int gearAnterior = 0;
+
+
+    Clock::time_point inicioRalentí;
+
+    Clock::time_point tiempoEmbrague;
+
+
+
+};
+
+
+
+
+//---------------------------------
+// PROCESAR UN CARRO
+//---------------------------------
+
+void actualizarCarro(
+    Wheel& wheel,
+    UdpSender& wifi,
+    EngineSound& motor,
+    Carro& carro);
+
+
+void actualizarCarro(
+    Wheel& wheel,
+    UdpSender& wifi,
+    EngineSound& motor,
+    Carro& carro)
+{
+
+    const uint8_t RALENTI = 35;
+
+    const float EMBRAGUE_PISADO = 0.70f;
+
+
+
+    wheel.Update();
+
+
+
+    //---------------------------------
+    // Lectura controles
+    //---------------------------------
+
+    bool ignitionActual =
+        wheel.GetIgnition();
+
+
+    int pedal =
+        wheel.GetThrottle();
+
+
+    int clutchRaw =
+        wheel.GetClutch();
+
+
+    int gear =
+        wheel.GetGear();
+
+
+
+    if (gear > 6)
+    {
+        gear = 0;
+    }
+
+
+
+
+
+
+
+    //---------------------------------
+    // Embrague
+    //---------------------------------
+
+    float embrague =
+        1.0f -
+        (clutchRaw / 255.0f);
+
+
+
+    auto ahoraEmbrague =
+        Clock::now();
+
+
+
+    float tiempo =
+        std::chrono::duration<float>(
+            ahoraEmbrague -
+            carro.tiempoEmbrague)
+        .count();
+
+
+
+    float velocidadSoltar = 0;
+
+
+    if (tiempo > 0)
+    {
+
+        velocidadSoltar =
+            (embrague -
+                carro.embragueAnterior)
+            /
+            tiempo;
+
+    }
+
+
+
+    bool soltadaBrusca =
+        velocidadSoltar > 1.5f;
+
+
+
+    carro.embragueAnterior =
+        embrague;
+
+
+    carro.tiempoEmbrague =
+        ahoraEmbrague;
+
+
+
+    bool embraguePisado =
+        embrague < EMBRAGUE_PISADO;
+
+    if (
+        gear > 0 &&
+        embrague < 0.85f &&
+        carro.rpmMotor > 900 &&
+        pedal > 20
+        )
+    {
+        carro.embragueSalidaCorrecta = true;
+    }
+
+
+    // Reiniciar cuando vuelve a pisar embrague
+    if (clutchRaw > 240)
+    {
+        carro.embragueSalidaCorrecta = false;
+    }
+
+    //---------------------------------
+    // Encendido
+    //---------------------------------
+
+    if (
+        ignitionActual &&
+        !carro.ignitionAnterior)
+    {
+
+        bool puedeArrancar =
+            (gear == 0) ||
+            embraguePisado;
+
+
+        if (puedeArrancar)
+        {
+
+            carro.motorCalado = false;
+
+            carro.pedalBloqueado = false;
+
+            carro.rpmMotor = 1200;
+
+            carro.mensajeApagadoMostrado = false;
+
+
+            std::cout
+                << "\nARRANQUE"
+                << std::endl;
+
+        }
+
+    }
+
+
+    carro.ignitionAnterior =
+        ignitionActual;
+
+
+
+
+    //---------------------------------
+    // Simulación RPM
+    //---------------------------------
+
+    if (
+        ignitionActual &&
+        !carro.motorCalado)
+    {
+
+
+        float rpmObjetivo =
+            1200.0f +
+            pedal * 25.0f;
+
+
+
+        carro.cargaMotor = 0;
+
+
+
+        if (
+            gear > 0 &&
+            embrague > 0.75f)
+        {
+
+            rpmObjetivo -=
+                (embrague - 0.75f)
+                * 500;
+
+        }
+
+
+
+        //---------------------------------
+        // Carga transmisión
+        //---------------------------------
+
+        if (
+            gear > 0 &&
+            embrague > 0.75f)
+        {
+
+
+            switch (gear)
+            {
+
+            case 1:
+                carro.cargaMotor = 120;
+                break;
+
+
+            case 2:
+                carro.cargaMotor = 260;
+                break;
+
+
+            case 3:
+                carro.cargaMotor = 420;
+                break;
+
+
+            case 4:
+                carro.cargaMotor = 200;
+                break;
+
+            }
+
+
+
+            if (soltadaBrusca)
+            {
+
+                carro.cargaMotor +=
+                    gear * 300;
+
+            }
+
+
+            if (
+                wheel.GetBrake() > 50)
+            {
+                carro.cargaMotor *= 3;
+            }
+
+
+        }
+
+
+
+        rpmObjetivo -=
+            carro.cargaMotor;
+
+
+
+        //---------------------------------
+        // Movimiento RPM
+        //---------------------------------
+
+        if (
+            carro.rpmMotor >
+            rpmObjetivo)
+        {
+
+            if (carro.cargaMotor > 500)
+                carro.rpmMotor -= 20;
+
+            else
+                carro.rpmMotor -= 6;
+
+        }
+        else
+        {
+
+            carro.rpmMotor +=
+                (rpmObjetivo -
+                    carro.rpmMotor)
+                * 0.05f;
+
+        }
+
+
+    }
+
+    //---------------------------------
+// Cambio sin embrague
+//---------------------------------
+
+    bool cambioSinEmbrague = false;
+
+
+    // Guardar la marcha anterior antes de cambiar
+    int gearLeido = gear;
+
+
+    if (gearLeido > 6)
+    {
+        gearLeido = 0;
+    }
+
+
+    // Detectar cambio sin embrague
+    if (
+        gearLeido != carro.gearAnterior &&
+        gearLeido > 0 &&
+        clutchRaw < 10
+        )
+    {
+        cambioSinEmbrague = true;
+
+        std::cout
+            << "\nCAMBIO SIN EMBRAGUE"
+            << std::endl;
+    }
+
+
+    carro.gearAnterior = gearLeido;
+
+
+    gear = gearLeido;
+
+    //---------------------------------
+    // Apagado
+    //---------------------------------
+
+    bool embragueConectado =
+        embrague > 0.85f;
+
+
+
+    bool motorAhogado =
+        (
+            gear > 0 &&
+            embragueConectado &&
+            carro.rpmMotor < 800
+            );
+
+
+
+    bool debeApagarse = ((gear > 0 && embragueConectado && !carro.embragueSalidaCorrecta)
+
+        ||
+
+        cambioSinEmbrague
+
+        ||
+
+        motorAhogado
+        )
+        ;
+
+    if (debeApagarse && !carro.motorCalado)
+    {
+
+        carro.motorCalado = true;
+
+        carro.pedalBloqueado = true;
+
+        carro.rpmMotor = 0;
+
+
+        if (!carro.mensajeApagadoMostrado)
+        {
+            std::cout
+                << "\nMOTOR APAGADO"
+                << std::endl;
+
+            carro.mensajeApagadoMostrado = true;
+        }
+
+    }
+    //---------------------------------
+    // Confirmar salida correcta
+    //---------------------------------
+
+    if (
+        (carro.rpmMotor >= 990.0f &&
+            carro.rpmMotor <= 1010.0f &&
+            gear > 0)
+
+        ||
+
+        (pedal > 40)
+        )
+    {
+        carro.embragueSalidaCorrecta = true;
+    }
+
+
+    // Reset al pisar embrague completamente
+
+    if (clutchRaw > 240)
+    {
+        carro.embragueSalidaCorrecta = false;
+    }
+
+    //---------------------------------
+    // Sonido
+    //---------------------------------
+
+    motor.SetEnabled(
+        ignitionActual &&
+        !carro.motorCalado
+    );
+
+
+
+    motor.SetThrottle(
+        pedal
+    );
+
+
+
+    //---------------------------------
+    // Enviar ESP32
+    //---------------------------------
+
+    uint8_t throttleSalida = 0;
+
+
+
+    if (
+        !carro.pedalBloqueado &&
+        ignitionActual &&
+        !carro.motorCalado)
+    {
+
+        if (
+            gear > 0 &&
+            clutchRaw <= 240)
+        {
+
+            if (pedal < RALENTI)
+                throttleSalida = RALENTI;
+
+            else
+                throttleSalida = pedal;
+
+        }
+
+    }
+
+
+
+    wifi.Send(
+
+        wheel.GetServo(),
+
+        throttleSalida,
+
+        wheel.GetBrake(),
+
+        wheel.GetClutch(),
+
+        gear,
+
+        ignitionActual &&
+        !carro.motorCalado
+
+    );
+
+}
+
 
 int main()
 {
-    using Clock =
-        std::chrono::steady_clock;
 
-    using namespace std::chrono_literals;
 
     //---------------------------------
     // SDL
@@ -23,528 +562,260 @@ int main()
         SDL_INIT_JOYSTICK |
         SDL_INIT_AUDIO))
     {
+
         std::cout
             << "Error SDL: "
             << SDL_GetError()
             << std::endl;
 
+
         return -1;
+
     }
 
+
+
     //---------------------------------
-    // Volante
+    // VOLANTES
     //---------------------------------
 
-    Wheel wheel;
+    Wheel wheel1;
 
-    if (!wheel.Init())
+    Wheel wheel2;
+
+
+
+    if (!wheel1.Init(0))
     {
+
         std::cout
-            << "No se encontro G923"
+            << "No se encontro G923 carro 1"
             << std::endl;
+
 
         SDL_Quit();
+
         return -1;
+
     }
 
-    //---------------------------------
-    // Sonido motor
-    //---------------------------------
 
-    EngineSound motor;
 
-    if (!motor.Init())
+    if (!wheel2.Init(1))
     {
+
         std::cout
-            << "Error sonido"
+            << "No se encontro G923 carro 2"
             << std::endl;
+
+
+        SDL_Quit();
+
+        return -1;
+
     }
+
+
+
+    //---------------------------------
+    // SONIDO
+    //---------------------------------
+
+    EngineSound motor1;
+
+    EngineSound motor2;
+
+    motor1.Init();
+    motor2.Init();
+
+
+    AudioMixer mixer;
+
+
+
+    if (!mixer.Init(
+        &motor1,
+        &motor2))
+    {
+
+        std::cout
+            << "Error mixer audio"
+            << std::endl;
+
+    }
+
+
 
     //---------------------------------
     // ESP32
     //---------------------------------
 
-    UdpSender wifi;
+    UdpSender wifi1;
 
-    if (!wifi.Open(
+    UdpSender wifi2;
+
+
+
+    if (!wifi1.Open(
+        "192.168.1.151",
+        4210))
+    {
+
+        std::cout
+            << "Error UDP carro 1"
+            << std::endl;
+
+
+        SDL_Quit();
+
+        return -1;
+
+    }
+
+
+
+    if (!wifi2.Open(
         "192.168.1.150",
         4210))
     {
+
         std::cout
-            << "Error UDP"
+            << "Error UDP carro 2"
             << std::endl;
+
+
         SDL_Quit();
+
         return -1;
+
     }
 
-    std::cout
-        << "Sistema iniciado"
-        << std::endl;
+
 
     //---------------------------------
-    // Variables motor
+    // Estados
     //---------------------------------
 
-    bool motorCalado = false;
-    bool pedalBloqueado = false;
-    bool midiendoSalida = false;
-    bool ignitionAnterior = false;
-    float embragueAnterior = 0.0f;
-    int gearAnterior = 0;
-    
-auto inicioSalida =
-    Clock::now();
+    Carro carro1;
 
-float tiempoSalida = 0.0f;
-    auto tiempoEmbrague =
-        Clock::now();
+    Carro carro2;
 
-    float rpmMotor = 1200.0f;
-    bool mensajeApagadoMostrado = false;
-    bool embragueSalidaCorrecta = false;
-    bool contandoRalentí = false;
-    auto inicioRalentí =
-        Clock::now();
-    float cargaEmbrague = 0.0f;
-    float cargaMotor = 0.0f;
-    bool carroMoviendose = false;
-    const uint8_t RALENTI = 35;
-    const float EMBRAGUE_PISADO = 0.70f;
-    uint8_t throttleSalida = 0;
 
-    //---------------------------------
-    // Temporizadores
-    //---------------------------------
-
-    auto siguienteEnvio =
-        Clock::now();
 
     auto siguienteInfo =
         Clock::now();
 
+
+
+    std::cout
+        << "Sistema doble iniciado"
+        << std::endl;
     //---------------------------------
-    // LOOP
-    //---------------------------------
+// LOOP PRINCIPAL
+//---------------------------------
 
     while (
-        (GetAsyncKeyState(VK_ESCAPE) & 0x8000) == 0)
+        (GetAsyncKeyState(VK_ESCAPE) & 0x8000) == 0
+        )
     {
-        wheel.Update();
+
 
         //---------------------------------
-        // Lectura controles
+        // Actualizar carro 1
         //---------------------------------
 
-        bool ignitionActual =
-            wheel.GetIgnition();
+        actualizarCarro(
+            wheel1,
+            wifi1,
+            motor1,
+            carro1
+        );
 
-        int pedal =
-            wheel.GetThrottle();
 
-        int clutchRaw =
-            wheel.GetClutch();
-
-        if (clutchRaw > 240)
-        {
-            embragueSalidaCorrecta = false;
-
-        }
-
-        int gear =
-            wheel.GetGear();
-
-        bool cambioSinEmbrague = false;
-
-        // Detectar entrada de marcha sin embrague
-        if (gear != gearAnterior && gear > 0 && clutchRaw < 10)
-        {
-            cambioSinEmbrague = true;
-        }
-
-        gearAnterior = gear;
-
-        if (gear > 4)
-        {
-            gear = 0;
-        }
 
         //---------------------------------
-        // Embrague
+        // Actualizar carro 2
         //---------------------------------
 
-        float embrague = 1.0f - (clutchRaw / 255.0f);
+        actualizarCarro(
+            wheel2,
+            wifi2,
+            motor2,
+            carro2
+        );
 
-        // Detectar soltada rápida del embrague
 
-        auto ahoraEmbrague =
-            Clock::now();
-
-        float tiempo =
-            std::chrono::duration<float>(
-                ahoraEmbrague - tiempoEmbrague)
-            .count();
-
-        float velocidadSoltar = 0;
-
-        if (tiempo > 0)
-        {
-            velocidadSoltar = (embrague - embragueAnterior)/tiempo;
-        }
-
-        bool soltadaBrusca =
-            velocidadSoltar > 1.5f;
-
-        embragueAnterior =
-            embrague;
-
-        tiempoEmbrague =
-            ahoraEmbrague;
-
-        bool embraguePisado =
-            embrague < EMBRAGUE_PISADO;
 
         //---------------------------------
-        // Encendido R2
-        //---------------------------------
-
-        if (ignitionActual &&
-            !ignitionAnterior)
-        {
-            // Si está en neutro puede arrancar sin embrague
-            bool puedeArrancar =
-                (gear == 0) ||
-                embraguePisado;
-
-            if (puedeArrancar)
-            {
-                motorCalado = false;
-                pedalBloqueado = false;
-                rpmMotor = 1200.0f;
-                mensajeApagadoMostrado = false;
-                std::cout
-                    << "\nARRANQUE!"
-                    << std::endl;
-
-            }
-            else
-            {
-                std::cout
-                    << "\nPise embrague para arrancar"
-                    << std::endl;
-            }
-        }
-
-        ignitionAnterior = ignitionActual;
-
-        //---------------------------------
-        // Punto friccion embrague
-        //---------------------------------
-
-        float zonaFriccion = 0.0f;
-
-        if (embrague > 0.40f && embrague < 0.85f)
-        {
-            zonaFriccion =
-                (embrague - 0.40f) / 0.45f;
-        }
-        else if (embrague >= 0.85f)
-        {
-            zonaFriccion = 1.0f;
-        }
-
-        //---------------------------------
-        // Carga transmisión
-        //---------------------------------
-
-        if (gear > 0)
-        {
-            cargaEmbrague = zonaFriccion * 100.0f;
-        }
-        else
-        {
-            cargaEmbrague = 0.0f;
-        }
-
-        //---------------------------------
-        // Simulación RPM REAL
-        //---------------------------------
-
-        if (ignitionActual && !motorCalado)
-        {
-            float rpmObjetivo = 1200.0f + pedal * 25.0f;
-            cargaMotor = 0.0f;
-
-            // El embrague conecta el motor con las ruedas
-
-            if (gear > 0 && embrague > 0.75f)
-            {
-                float caidaEmbrague = (embrague - 0.75f) * 500.0f;
-                rpmObjetivo -= caidaEmbrague;
-            }
-
-            //---------------------------------
-            // Carga de transmisión
-            //---------------------------------
-
-            if (gear > 0)
-            {
-                // Solo carga cuando embrague está soltando
-                // o totalmente conectado
-
-                if (embrague > 0.75f)
-                {
-                    switch (gear)
-                    {
-                    case 1:
-                        cargaMotor = 120.0f;
-                        break;
-
-                    case 2:
-                        cargaMotor = 260.0f;
-                        break;
-
-                    case 3:
-                        cargaMotor = 420.0f;
-                        break;
-
-                    case 4:
-                        cargaMotor = 200.0f;
-                        break;
-
-                    }
-
-                    // Golpe por soltar embrague rápido
-
-                    if (soltadaBrusca)
-                    {
-                        switch (gear)
-                        {
-                        case 1:
-                            cargaMotor += 700.0f;
-                            break;
-                        case 2:
-                            cargaMotor += 1000.0f;
-                            break;
-                        case 3:
-                            cargaMotor += 1400.0f;
-                            break;
-                        case 4:
-                            cargaMotor += 800.0f;
-                           break;
-
-                        }
-                    }
-                    // Si está frenado sin embrague
-                    // aumenta mucho la carga
-
-                    if (wheel.GetBrake() > 50)
-                    {
-                        cargaMotor *= 3.0f;
-                    }
-                }
-            }
-
-            rpmObjetivo -= cargaMotor;
-
-            //---------------------------------
-            // El motor intenta sostener ralentí
-            //---------------------------------
-
-            if (rpmMotor > rpmObjetivo)
-            {
-                if (cargaMotor > 500.0f)
-                {
-                    rpmMotor -= 20.0f;
-                }
-                else
-                {
-                    rpmMotor -= 6.0f;
-                }
-            }
-            else
-            {
-                rpmMotor += (rpmObjetivo - rpmMotor) * 0.05f;
-            }
-
-            //---------------------------------
-            // Confirmar ralentí estable
-            //---------------------------------
-
-            if (rpmMotor >= 990.0f && rpmMotor <= 1080.0f && gear > 0)
-            {
-                if (!contandoRalentí)
-                {
-                    contandoRalentí = true;
-                    inicioRalentí =
-                        Clock::now();
-                }
-
-                float tiempoRalentí =
-                    std::chrono::duration<float>(Clock::now() - inicioRalentí).count();
-
-                if (tiempoRalentí >= 0.5f || (int)throttleSalida > 40)
-                {
-                    embragueSalidaCorrecta = true;
-                }
-            }
-            else
-            {
-                contandoRalentí = false;
-            }
-        }
-        
-        //---------------------------------
-        // Validar salida correcta
-        //---------------------------------
-
-        if ((rpmMotor >= 990.0f && rpmMotor <= 1010.0f && gear > 0)|| (throttleSalida > 40))
-        {
-            embragueSalidaCorrecta = true;
-        }
-
-        // Reset al pisar completamente embrague
-
-        if (clutchRaw > 240)
-        {
-            embragueSalidaCorrecta = false;
-        }
-
-        //---------------------------------
-        // Calado motor
-        //---------------------------------
-
-        bool embragueConectado = embrague > 0.85f;
-
-        bool motorAhogado = (gear > 0 && embragueConectado && rpmMotor < 800.0f);
-        bool debeApagarse = 
-            ((gear > 0 &&embragueConectado &&!embragueSalidaCorrecta) 
-            ||
-            cambioSinEmbrague 
-            ||
-            motorAhogado)
-            &&
-            !motorCalado
-            &&
-            ignitionActual
-            &&
-            !mensajeApagadoMostrado;
-
-        if (debeApagarse)
-        {
-            motorCalado = true;
-            pedalBloqueado = true;
-            rpmMotor = 0;
-            std::cout
-                << "\nMOTOR APAGADO"
-                << std::endl;
-            mensajeApagadoMostrado = true;
-        }
-        //---------------------------------
-        // Sonido
-        //---------------------------------
-
-        motor.SetEnabled(
-            ignitionActual &&
-            !motorCalado);
-
-        if (motorCalado)
-        {
-            motor.SetRPM(0);
-        }
-        else
-        {
-            motor.SetRPM(
-                (int)rpmMotor);
-        }
-
-        //---------------------------------
-        // Enviar ESP32
+        // Información consola
         //---------------------------------
 
         auto ahora =
             Clock::now();
 
-        if (ahora >= siguienteEnvio)
-        {
-            siguienteEnvio =
-                ahora + 10ms;
-
-            uint8_t servo =
-                wheel.GetServo();
-
-            uint8_t gearSalida =
-                gear;
-            throttleSalida = 0;
-            if (pedalBloqueado)
-            {
-                throttleSalida = 0;
-            }
-            else if (ignitionActual &&
-                !motorCalado)
-            {
-                if (gear == 0)
-                {
-                    throttleSalida = 0;
-                }
-                else if (clutchRaw > 240)
-                {
-                    throttleSalida = 0;
-                }
-                else if (pedal < RALENTI)
-                {
-                    throttleSalida = RALENTI;
-                }
-                else
-                {
-                    throttleSalida = pedal;
-                }
-            }
-            else
-            {
-                throttleSalida = 0;
-            }
-            wifi.Send(
-                servo,
-                throttleSalida,
-                wheel.GetBrake(),
-                wheel.GetClutch(),
-                gearSalida,
-                ignitionActual &&
-                !motorCalado
-            );
-        }
-
-        //---------------------------------
-        // Consola
-        //---------------------------------
 
         if (ahora >= siguienteInfo)
         {
-            siguienteInfo = ahora + 100ms;
+
+            siguienteInfo =
+                ahora + 100ms;
+
+
+
             std::cout
-                << "\rDIR:"
-                << (int)wheel.GetServo()
+                << "\r"
 
-                << " RPM:"
-                << (int)rpmMotor
-
-                << " T:"
-                << (int)throttleSalida
-
-                << " CL:"
-                << clutchRaw
+                << "C1 RPM:"
+                << (int)carro1.rpmMotor
 
                 << " G:"
-                << gear
+                << wheel1.GetGear()
 
-                << "      "
+                << " T:"
+                << wheel1.GetThrottle()
+
+
+                << "     "
+
+
+                << "C2 RPM:"
+                << (int)carro2.rpmMotor
+
+                << " G:"
+                << wheel2.GetGear()
+
+                << " T:"
+                << wheel2.GetThrottle()
+
+
+                << "          "
                 << std::flush;
+
         }
-        std::this_thread::yield();
+
+
+        std::this_thread::sleep_for(
+            0.5ms
+        );
     }
 
-    wifi.Close();
-    motor.Close();
+
+
+    //---------------------------------
+    // CIERRE
+    //---------------------------------
+
+    wifi1.Close();
+
+    wifi2.Close();
+
+
+    mixer.Close();
+
+
     SDL_Quit();
+
+
     return 0;
+
 }

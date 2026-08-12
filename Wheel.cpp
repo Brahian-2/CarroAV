@@ -1,21 +1,47 @@
 #include "Wheel.h"
 #include <iostream>
 
-bool Wheel::Init()
+bool Wheel::Init(int numero)
 {
+
     int count = 0;
+
     SDL_JoystickID* ids =
         SDL_GetJoysticks(&count);
 
-    if (count == 0)
+
+    if(count <= numero)
+    {
+        SDL_free(ids);
         return false;
+    }
+
 
     joystick =
-        SDL_OpenJoystick(ids[0]);
+        SDL_OpenJoystick(
+            ids[numero]
+        );
+
+
     SDL_free(ids);
 
-    if (!joystick)
+
+    if(!joystick)
         return false;
+
+
+    std::cout
+        << "Volante conectado #"
+        << numero + 1
+        << std::endl;
+
+
+    std::cout
+        << "Nombre: "
+        << SDL_GetJoystickName(joystick)
+        << std::endl;
+
+
     return true;
 }
 
@@ -49,7 +75,7 @@ bool Wheel::Update()
         ejeVolante / 32767.0f;
 
     servo =
-        100 -
+        97 -
         (int)(volante * 30);
 
     if (servo < 70)
