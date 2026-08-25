@@ -71,25 +71,17 @@ bool EngineSound::Init()
 void EngineSound::SetEnabled(
     bool estado)
 {
-
-
     if (estado && !activo)
     {
-
         if (startStream)
         {
-
             SDL_ClearAudioStream(
                 startStream);
-
-
 
             SDL_PutAudioStreamData(
                 startStream,
                 startBuffer,
                 startLength);
-
-
 
             arrancando = true;
 

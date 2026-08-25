@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "G923_Controller\\x64\\Debug\\AudioMixer.obj",
+            "outputs": [
+                "G923_Controller\\x64\\Debug\\AudioMixer.cpp.obj.dt.module.json",
+                "G923_Controller\\x64\\Debug\\AudioMixer.cpp.obj.dt.d.json"
+            ],
+            "requires": []
+        }
+    ]
+}

@@ -1,0 +1,529 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <esp_now.h>
+
+
+//==================================================
+// MAC DE LOS CARROS
+//==================================================
+
+
+// CARRO 1
+uint8_t MAC_CARRO1[] =
+{
+  0xB0,
+  0xCB,
+  0xD8,
+  0xD0,
+  0x52,
+  0x44
+};
+
+
+// CARRO 2
+// CAMBIAR POR LA MAC REAL
+
+uint8_t MAC_CARRO2[] =
+{
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x00
+};
+
+
+
+//==================================================
+// PAQUETE
+//==================================================
+
+typedef struct
+{
+
+uint8_t header;
+
+uint8_t servo;
+
+uint8_t throttle;
+
+uint8_t brake;
+
+uint8_t clutch;
+
+uint8_t gear;
+
+uint8_t ignition;
+
+uint8_t checksum;
+
+
+}ControlPacket;
+
+
+
+ControlPacket paquete;
+
+
+
+String entrada="";
+
+
+
+//==================================================
+// CONVERSION G923
+//==================================================
+
+
+uint8_t convertirServo(int valor)
+{
+
+return map(
+valor,
+0,
+65535,
+70,
+130
+);
+
+}
+
+
+
+uint8_t convertirPedal(int valor)
+{
+
+return map(
+valor,
+0,
+65535,
+0,
+255
+);
+
+}
+
+
+
+//==================================================
+// ESP NOW
+//==================================================
+
+
+void agregarPeer(uint8_t *mac)
+{
+
+esp_now_peer_info_t peer={};
+
+
+memcpy(
+peer.peer_addr,
+mac,
+6
+);
+
+
+peer.channel=0;
+
+peer.encrypt=false;
+
+
+
+if(
+esp_now_add_peer(&peer)
+!= ESP_OK
+)
+{
+Serial.println(
+"Error agregando peer"
+);
+}
+
+}
+
+
+
+//==================================================
+// CALLBACK
+//==================================================
+
+
+void envioEstado(
+const wifi_tx_info_t *info,
+esp_now_send_status_t estado
+)
+{
+
+if(
+estado ==
+ESP_NOW_SEND_SUCCESS
+)
+{
+
+}
+else
+{
+
+Serial.println(
+"Fallo ESP NOW"
+);
+
+}
+
+}
+
+
+
+//==================================================
+// LEER DATOS
+//==================================================
+
+
+int obtenerValor(
+String texto,
+String etiqueta
+)
+{
+
+int inicio =
+texto.indexOf(etiqueta);
+
+
+
+if(inicio < 0)
+return 0;
+
+
+
+inicio += etiqueta.length();
+
+
+
+int fin =
+texto.indexOf(
+";",
+inicio
+);
+
+
+
+if(fin < 0)
+fin=texto.length();
+
+
+
+return texto.substring(
+inicio,
+fin
+).toInt();
+
+}
+
+
+
+//==================================================
+// ENVIAR A CARRO
+//==================================================
+
+
+void enviarCarro(
+uint8_t *mac,
+String texto
+)
+{
+
+
+int steer =
+obtenerValor(
+texto,
+"STEER:"
+);
+
+
+
+int throttle =
+obtenerValor(
+texto,
+"THROTTLE:"
+);
+
+
+
+int brake =
+obtenerValor(
+texto,
+"BRAKE:"
+);
+
+
+
+int clutch =
+obtenerValor(
+texto,
+"CLUTCH:"
+);
+
+
+
+int gear =
+obtenerValor(
+texto,
+"GEAR:"
+);
+
+
+
+int button =
+obtenerValor(
+texto,
+"BUTTON:"
+);
+
+
+
+
+//------------------------------
+// ARMAR PAQUETE
+//------------------------------
+
+
+paquete.header=0xAA;
+
+
+
+paquete.servo =
+convertirServo(
+steer
+);
+
+
+
+paquete.throttle =
+convertirPedal(
+throttle
+);
+
+
+
+paquete.brake =
+convertirPedal(
+brake
+);
+
+
+
+paquete.clutch =
+convertirPedal(
+clutch
+);
+
+
+
+if(gear < 0)
+gear=0;
+
+
+paquete.gear =
+gear;
+
+
+
+// Botón encendido
+
+if(button >= 0)
+{
+
+paquete.ignition=1;
+
+}
+else
+{
+
+paquete.ignition=0;
+
+}
+
+
+
+paquete.checksum =
+
+paquete.header ^
+paquete.servo ^
+paquete.throttle ^
+paquete.brake ^
+paquete.clutch ^
+paquete.gear ^
+paquete.ignition;
+
+
+
+
+esp_err_t resultado =
+esp_now_send(
+mac,
+(uint8_t*)&paquete,
+sizeof(paquete)
+);
+
+
+
+}
+
+
+
+//==================================================
+// PROCESAR COM3
+//==================================================
+
+
+void procesarSerial(
+String texto
+)
+{
+
+
+if(
+texto.startsWith("CARRO1")
+)
+{
+
+enviarCarro(
+MAC_CARRO1,
+texto
+);
+
+
+}
+
+
+
+if(
+texto.startsWith("CARRO2")
+)
+{
+
+enviarCarro(
+MAC_CARRO2,
+texto
+);
+
+
+}
+
+
+
+}
+
+
+
+//==================================================
+// SETUP
+//==================================================
+
+
+void setup()
+{
+
+
+Serial.begin(
+115200
+);
+
+
+
+WiFi.mode(
+WIFI_STA
+);
+
+
+
+if(
+esp_now_init()
+!= ESP_OK
+)
+{
+
+Serial.println(
+"ERROR ESP NOW"
+);
+
+while(true);
+
+}
+
+
+
+esp_now_register_send_cb(
+envioEstado
+);
+
+
+
+agregarPeer(
+MAC_CARRO1
+);
+
+
+
+agregarPeer(
+MAC_CARRO2
+);
+
+
+
+Serial.println(
+"MAESTRO DOS CARROS LISTO"
+);
+
+
+}
+
+
+
+//==================================================
+// LOOP
+//==================================================
+
+
+void loop()
+{
+
+
+while(
+Serial.available()
+)
+{
+
+char c =
+Serial.read();
+
+
+
+if(c=='\n')
+{
+
+
+procesarSerial(
+entrada
+);
+
+
+
+entrada="";
+
+
+}
+
+else
+{
+
+entrada+=c;
+
+}
+
+
+}
+
+
+}

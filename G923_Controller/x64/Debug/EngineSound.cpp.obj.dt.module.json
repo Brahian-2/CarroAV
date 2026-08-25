@@ -1,0 +1,14 @@
+{
+    "version": 1,
+    "revision": 0,
+    "rules": [
+        {
+            "primary-output": "G923_Controller\\x64\\Debug\\EngineSound.obj",
+            "outputs": [
+                "G923_Controller\\x64\\Debug\\EngineSound.cpp.obj.dt.module.json",
+                "G923_Controller\\x64\\Debug\\EngineSound.cpp.obj.dt.d.json"
+            ],
+            "requires": []
+        }
+    ]
+}
